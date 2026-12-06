@@ -6,7 +6,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>Gestione Prodotti SV2.10.608 (Mobile)</title>
+<title>Gestione Prodotti SV2.10.609 (Mobile)</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <!-- V2.10.37: docx.js v9.5.3 minificato, embedded per generazione vero .docx editabile.
@@ -11548,7 +11548,7 @@ body.theme-light .dlg-input{background:var(--bg3)}
       <span class="sb-title">Gestione Prodotti</span>
       <span class="sb-title-credit">Sviluppo by Andrea Muraro</span>
       <span class="sb-title-ver-row">
-        <span class="sb-title-ver" id="app-version">Ver. SV2.10.608</span>
+        <span class="sb-title-ver" id="app-version">Ver. SV2.10.609</span>
         <span class="sb-title-clock" id="app-clock" title="Orologio di sistema (live)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9"/>
@@ -12185,6 +12185,10 @@ body.theme-light .dlg-input{background:var(--bg3)}
             <svg class="tb-dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>
             Scontistiche
           </button>
+          <button class="tb-dropdown-item" onclick="openImportDistintaDialog(); closeAllTopbarDropdowns()" role="menuitem" title="SV2.10.609 - Importa una distinta (Codice e Q.ta) e crea la bozza di un preventivo al prezzo di listino">
+            <svg class="tb-dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>
+            Importa distinta
+          </button>
           <button class="tb-dropdown-item" onclick="openQuotesArchiveSection(); closeAllTopbarDropdowns()" role="menuitem" title="Archivio storico dei preventivi salvati - lista, ricerca, ricarica nel carrello">
             <svg class="tb-dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
             Archivio Preventivi
@@ -12292,7 +12296,7 @@ body.theme-light .dlg-input{background:var(--bg3)}
    Definita all'inizio dello script senza dipendenze. Se il modulo "grande"
    si carica più tardi, la sostituisce. Se non si carica, questa funziona lo stesso.
    ════════════════════════════════════════════════════════════════════════ */
-console.info("[bootstrap] script avvio — SV2.10.608 mobile");
+console.info("[bootstrap] script avvio — SV2.10.609 mobile");
 
 window.openStatsDashboard = function(){
   try {
@@ -13920,7 +13924,7 @@ window._txtMigra = _txtMigra; window._txtCorreggiCampo = _txtCorreggiCampo; wind
 
 /* ========== STATO GLOBALE ========== */
 
-const APP_VERSION = 'SV2.10.608';  // versione dell'app, visualizzata nell'header
+const APP_VERSION = 'SV2.10.609';  // versione dell'app, visualizzata nell'header
 window.APP_VERSION = APP_VERSION;  // V2.10.280: esposto per diagnostica
 let DATA = [];           // array di prodotti
 let EDITS = {};          // mappa idx → edits
@@ -62759,6 +62763,280 @@ function openAddDiscountDialog(editCode){
   setTimeout(() => { const el = $('qdiscVal'); if(el) el.focus(); }, 40);
 }
 
+/* ==========================================================================
+   SV2.10.609 — IMPORTA DISTINTA NEL CARRELLO
+   ==========================================================================
+   Una distinta (testo, tabella markdown o CSV con Codice e Q.ta') diventa la
+   bozza di un preventivo: ogni codice viene cercato nell'archivio prodotti e
+   aggiunto al carrello con addToQuoteCart, cioe' esattamente come un'aggiunta
+   a mano (base di riga = prezzo di listino). I codici non trovati vengono
+   elencati, non inventati. Il numero lo assegna l'app SOLO quando Andrea salva
+   dal dialogo «Salva preventivo» (generateQuoteId): l'import non scrive
+   nell'archivio preventivi. */
+
+function _impNormCode(s){
+  return String(s == null ? '' : s).replace(/[`*_]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+/* Riconosce l'intestazione: indice delle colonne Codice e Quantita'. */
+function _impHeaderCols(cells){
+  let ic = -1, iq = -1;
+  cells.forEach((c, i) => {
+    const t = String(c || '').toLowerCase().replace(/[`*_]/g, '').trim();
+    if(ic < 0 && /^(codice|cod\.?|code|articolo|sku)$/.test(t)) ic = i;
+    if(iq < 0 && /^(q\.?\s*t[aà]'?\.?|qt[aà]'?\.?|quantit[aà]'?|qty|q\.?ta'?)$/.test(t)) iq = i;
+  });
+  return (ic >= 0 && iq >= 0) ? { ic, iq } : null;
+}
+
+/* Ritorna { rows:[{code, qty, raw}], scartate:[raw] } */
+function _impParseDistinta(text){
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  const rows = [], scartate = [];
+  let cols = null;          // colonne della tabella/CSV, se c'e' un'intestazione
+  let sep = null;
+  const splitLine = (ln) => {
+    if(sep === '|'){
+      let s = ln.trim();
+      if(s.startsWith('|')) s = s.slice(1);
+      if(s.endsWith('|')) s = s.slice(0, -1);
+      return s.split('|').map(x => x.trim());
+    }
+    return ln.split(sep).map(x => x.trim().replace(/^"(.*)"$/, '$1'));
+  };
+  for(const raw of lines){
+    const ln = raw.trim();
+    if(!ln) continue;
+    if(/^\|?\s*:?-{2,}/.test(ln)) continue;                       // riga di separazione markdown
+    // Intestazione? Provo i separatori in ordine.
+    if(!cols){
+      for(const s of ['|', '\t', ';', ',']){
+        if(ln.indexOf(s) < 0) continue;
+        sep = s;
+        const h = _impHeaderCols(splitLine(ln));
+        if(h){ cols = h; break; }
+        sep = null;
+      }
+      if(cols) continue;
+    }
+    let code = '', qtyTxt = '';
+    if(cols){
+      const cells = splitLine(ln);
+      code = cells[cols.ic] || '';
+      qtyTxt = cells[cols.iq] || '';
+    } else {
+      // Testo libero: «8 × CODICE», «8 x CODICE», «8 CODICE», «CODICE x 8», «CODICE;8», «CODICE 8»
+      const t = ln.replace(/^[-*•]\s*/, '');
+      let m = t.match(/^(\d+(?:[.,]\d+)?)\s*(?:[x×*]|pz\.?|n\.?)?\s+(\S+)/i);
+      if(m){ qtyTxt = m[1]; code = m[2]; }
+      else if((m = t.match(/^(\S+?)\s*(?:[x×*;,\t]|\s)\s*(\d+(?:[.,]\d+)?)\s*(?:pz\.?)?$/i))){ code = m[1]; qtyTxt = m[2]; }
+      else { scartate.push(ln); continue; }
+    }
+    code = String(code).replace(/[`*_]/g, '').trim();
+    if(!code || /^totale\b/i.test(code)){ continue; }
+    const qty = _qcParseQty(String(qtyTxt).replace(/[^\d.,]/g, ''));
+    rows.push({ code, qty: (isNaN(qty) || qty <= 0) ? null : qty, raw: ln });
+  }
+  return { rows, scartate };
+}
+
+/* Indice codice → idx in DATA (codice come lo vede l'app, edits compresi). */
+function _impBuildCodeIndex(){
+  const map = new Map();
+  if(!Array.isArray(DATA)) return map;
+  DATA.forEach((p, i) => {
+    if(!p) return;
+    const c = _impNormCode(getField(p, 'name'));
+    if(c && !map.has(c)) map.set(c, i);
+  });
+  return map;
+}
+
+function _impFmtEur(n){
+  const v = Number(n);
+  if(!isFinite(v)) return '';
+  /* formato italiano sempre con il punto delle migliaia (toLocaleString non lo
+     mette sulle cifre a 4 numeri: 2159,40 invece di 2.159,40) */
+  const neg = v < 0;
+  const parts = Math.abs(v).toFixed(2).split('.');
+  return (neg ? '-' : '') + parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + parts[1] + ' \u20ac';
+}
+
+/* Cliente: id se il nome corrisponde a UN solo cliente in anagrafica. */
+function _impFindClient(nome){
+  const q = String(nome || '').trim().toLowerCase();
+  if(!q || !window._CLIENTS_STATE || !Array.isArray(window._CLIENTS_STATE.clients)) return null;
+  const exact = window._CLIENTS_STATE.clients.filter(c => c && String(c.ragioneSociale || '').trim().toLowerCase() === q);
+  if(exact.length === 1) return exact[0];
+  const part = (typeof clientsSearch === 'function') ? clientsSearch(q) : [];
+  return part.length === 1 ? part[0] : null;
+}
+
+function openImportDistintaDialog(){
+  const ex = document.getElementById('importDistintaDialog');
+  if(ex) ex.remove();
+  // Carico l'anagrafica clienti in anticipo, serve per il riconoscimento del nome.
+  if(window._CLIENTS_STATE && !window._CLIENTS_STATE.loaded && typeof loadClientsFromIdb === 'function'){
+    try { loadClientsFromIdb(); } catch(_){}
+  }
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.id = 'importDistintaDialog';
+  bg.style.zIndex = '540';
+  const clientOpts = (window._CLIENTS_STATE && Array.isArray(window._CLIENTS_STATE.clients))
+    ? window._CLIENTS_STATE.clients.filter(Boolean).map(c => '<option value="' + escapeAttr(c.ragioneSociale || '') + '"></option>').join('')
+    : '';
+  bg.innerHTML =
+    '<div class="modal" style="max-width:760px;max-height:92vh;display:flex;flex-direction:column">' +
+      '<div class="modal-head"><h3>📋 Importa distinta</h3></div>' +
+      '<div class="modal-body" style="display:block;padding:20px 24px;overflow-y:auto">' +
+        '<p class="settings-hint" style="margin:0 0 12px 0;font-size:12px;line-height:1.5">Incolla una distinta: tabella markdown o CSV con le colonne <b>Codice</b> e <b>Q.tà</b>, oppure una riga per articolo (es. <code>8 × UV-IPC2314LE-ADF40KM-WP</code>). Ogni codice viene cercato nell\u0027archivio prodotti e aggiunto al carrello al <b>prezzo di listino</b>, come un\u0027aggiunta a mano. Il numero del preventivo lo assegna l\u0027app quando salvi.</p>' +
+        '<label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px">Cliente</label>' +
+        '<input type="text" id="impCliente" list="impClienteList" placeholder="Nome del cliente" autocomplete="off" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:13px;margin-bottom:14px">' +
+        '<datalist id="impClienteList">' + clientOpts + '</datalist>' +
+        '<label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px">Distinta</label>' +
+        '<textarea id="impTesto" rows="12" placeholder="| Q.tà | Codice | Descrizione |&#10;|---|---|---|&#10;| 8 | UV-IPC2314LE-ADF40KM-WP | ... |" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:12.5px;font-family:monospace;line-height:1.45;resize:vertical"></textarea>' +
+        (Array.isArray(window._QUOTE_STATE.items) && window._QUOTE_STATE.items.length > 0
+          ? '<div style="margin-top:14px;padding:12px 14px;border:1px solid #f59e0b;border-radius:8px;background:rgba(245,158,11,0.08);font-size:12px">' +
+              'Il carrello contiene già <b>' + window._QUOTE_STATE.items.length + '</b> righe' +
+              (window._QUOTE_STATE.boundQuote ? ' ed è collegato a un preventivo in archivio' : '') + '. ' +
+              '<label style="display:block;margin-top:8px"><input type="radio" name="impModo" value="sostituisci" checked> Svuota il carrello e importa la distinta (bozza nuova' + (window._QUOTE_STATE.boundQuote ? ', il preventivo in archivio non viene toccato' : '') + ')</label>' +
+              '<label style="display:block;margin-top:4px"><input type="radio" name="impModo" value="aggiungi"> Aggiungi la distinta alle righe già presenti</label>' +
+            '</div>'
+          : '') +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button class="btn ghost" id="impCancelBtn" type="button">Annulla</button>' +
+        '<span style="flex:1"></span>' +
+        '<button class="btn primary" id="impGoBtn" type="button">📋 Importa nel carrello</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(bg);
+  const close = () => bg.remove();
+  document.getElementById('impCancelBtn').addEventListener('click', close);
+  document.getElementById('impGoBtn').addEventListener('click', () => {
+    const testo = document.getElementById('impTesto').value;
+    const cliente = document.getElementById('impCliente').value.trim();
+    const modoEl = bg.querySelector('input[name="impModo"]:checked');
+    const modo = modoEl ? modoEl.value : 'sostituisci';
+    if(!cliente){ toast('Scrivi il nome del cliente', 'err'); return; }
+    const parsed = _impParseDistinta(testo);
+    if(parsed.rows.length === 0){ toast('Nessuna riga riconosciuta: servono codice e quantità', 'err'); return; }
+    if(!Array.isArray(DATA) || DATA.length === 0){ toast('Archivio prodotti non caricato: apri prima il catalogo', 'err'); return; }
+    close();
+    _impEsegui(parsed, cliente, modo);
+  });
+  setTimeout(() => { const el = document.getElementById('impCliente'); if(el) el.focus(); }, 50);
+}
+
+function _impEsegui(parsed, cliente, modo){
+  const index = _impBuildCodeIndex();
+  const trovati = [], nonTrovati = [], senzaQta = [];
+  if(modo !== 'aggiungi'){
+    window._QUOTE_STATE.items = [];
+    if(window._QUOTE_STATE.boundQuote && typeof quoteUnbindFromCart === 'function') quoteUnbindFromCart();
+  }
+  parsed.rows.forEach(r => {
+    const idx = index.get(_impNormCode(r.code));
+    if(idx == null){ nonTrovati.push(r); return; }
+    if(r.qty == null){ senzaQta.push(r); return; }
+    const ok = addToQuoteCart(idx, r.qty);
+    if(!ok){ nonTrovati.push(r); return; }
+    const p = DATA[idx];
+    const code = String(getField(p, 'name') || '').trim();
+    const it = window._QUOTE_STATE.items.find(x => x.code === code);
+    trovati.push({ code, qty: r.qty, listino: it ? Number(it.pvp) : NaN,
+      descr: it ? (it.nameShort || it.nameFull || '') : '' });
+  });
+  if(!window._QUOTE_STATE.mode && typeof toggleQuoteMode === 'function'){ try { toggleQuoteMode(true); } catch(_){} }
+  saveQuoteState();
+  renderQuoteFloatingButton(true);
+  window._IMPORT_DISTINTA_LAST = { cliente, trovati, nonTrovati, senzaQta, scartate: parsed.scartate, at: Date.now() };
+  // Apro il carrello (la bozza) e sopra il riepilogo dell'import.
+  try { openQuoteCart(); } catch(e){ console.warn('[importa distinta] apertura carrello:', e); }
+  _impMostraRiepilogo(window._IMPORT_DISTINTA_LAST);
+}
+
+function _impMostraRiepilogo(res){
+  const ex = document.getElementById('importDistintaRiepilogo');
+  if(ex) ex.remove();
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.id = 'importDistintaRiepilogo';
+  bg.style.zIndex = '540';
+  let tot = 0;
+  const righe = res.trovati.map(r => {
+    const t = (isFinite(r.listino) ? r.listino * r.qty : NaN);
+    if(isFinite(t)) tot += t;
+    return '<tr>' +
+      '<td style="padding:6px 8px;text-align:right">' + escapeHtml(_qcFmtQty(r.qty)) + '</td>' +
+      '<td style="padding:6px 8px;font-family:monospace;font-size:11.5px">' + escapeHtml(r.code) + '</td>' +
+      '<td style="padding:6px 8px;font-size:11.5px;color:var(--fg2)">' + escapeHtml(String(r.descr).slice(0, 80)) + '</td>' +
+      '<td style="padding:6px 8px;text-align:right;white-space:nowrap">' + (isFinite(r.listino) && r.listino > 0 ? _impFmtEur(r.listino) : '<span style="color:#b45309">senza listino</span>') + '</td>' +
+      '<td style="padding:6px 8px;text-align:right;white-space:nowrap">' + (isFinite(t) && t > 0 ? _impFmtEur(t) : '') + '</td>' +
+    '</tr>';
+  }).join('');
+  const lista = (arr, titolo, nota) => arr.length === 0 ? '' :
+    '<div style="margin-top:14px;padding:12px 14px;border:1px solid #ef4444;border-radius:8px;background:rgba(239,68,68,0.07)">' +
+      '<div style="font-weight:700;font-size:13px;color:#b91c1c;margin-bottom:6px">' + titolo + ' (' + arr.length + ')</div>' +
+      '<ul style="margin:0;padding-left:18px;font-size:12px;line-height:1.6">' +
+        arr.map(r => '<li><span style="font-family:monospace">' + escapeHtml(r.code || r) + '</span>' + (r.qty ? ' — q.tà ' + escapeHtml(_qcFmtQty(r.qty)) : '') + '</li>').join('') +
+      '</ul>' +
+      '<div style="font-size:11.5px;color:var(--fg3);margin-top:6px">' + nota + '</div>' +
+    '</div>';
+  const cliObj = _impFindClient(res.cliente);
+  bg.innerHTML =
+    '<div class="modal" style="max-width:820px;max-height:92vh;display:flex;flex-direction:column">' +
+      '<div class="modal-head"><h3>📋 Distinta importata — bozza per ' + escapeHtml(res.cliente) + '</h3></div>' +
+      '<div class="modal-body" style="display:block;padding:20px 24px;overflow-y:auto">' +
+        '<div style="font-size:13px;margin-bottom:10px"><b>' + res.trovati.length + '</b> righe aggiunte al carrello al prezzo di listino.</div>' +
+        (res.trovati.length ?
+          '<table style="width:100%;border-collapse:collapse;font-size:12.5px">' +
+            '<thead><tr style="border-bottom:1px solid var(--border);text-align:left">' +
+              '<th style="padding:6px 8px;text-align:right">Q.tà</th><th style="padding:6px 8px">Codice</th><th style="padding:6px 8px">Descrizione</th>' +
+              '<th style="padding:6px 8px;text-align:right">Listino unit.</th><th style="padding:6px 8px;text-align:right">Totale listino</th>' +
+            '</tr></thead><tbody>' + righe + '</tbody>' +
+            '<tfoot><tr style="border-top:1px solid var(--border);font-weight:700"><td colspan="4" style="padding:8px;text-align:right">Totale di listino</td><td style="padding:8px;text-align:right;white-space:nowrap">' + _impFmtEur(tot) + '</td></tr></tfoot>' +
+          '</table>' : '') +
+        lista(res.nonTrovati, '⚠️ Codici NON trovati nell\u0027archivio prodotti', 'Non sono nel carrello: scegli l\u0027articolo a mano dal catalogo (es. il disco) e aggiungilo prima di salvare.') +
+        lista(res.senzaQta, '⚠️ Righe senza quantità valida', 'Non sono nel carrello: controlla la distinta.') +
+        (res.scartate && res.scartate.length ? lista(res.scartate.map(s => ({ code: s })), 'ℹ️ Righe non riconosciute', 'Righe di testo ignorate perché senza codice e quantità.') : '') +
+        '<div style="margin-top:14px;font-size:12px;color:var(--fg3);line-height:1.5">Il carrello è la bozza: controlla righe e sconti, aggiungi quello che manca, poi premi <b>Salva preventivo</b>. Il numero viene assegnato in quel momento dalla numerazione dell\u0027app.' +
+          (cliObj ? ' Cliente riconosciuto in anagrafica: <b>' + escapeHtml(cliObj.ragioneSociale) + '</b>.' : ' Il cliente non è stato riconosciuto in anagrafica in modo univoco: lo scegli o lo crei nel salvataggio.') +
+        '</div>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button class="btn ghost" id="impRiepChiudi" type="button">Controlla il carrello</button>' +
+        '<span style="flex:1"></span>' +
+        '<button class="btn primary" id="impRiepSalva" type="button" style="background:#7c3aed;border-color:#7c3aed">💾 Salva preventivo…</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(bg);
+  document.getElementById('impRiepChiudi').addEventListener('click', () => bg.remove());
+  document.getElementById('impRiepSalva').addEventListener('click', () => {
+    bg.remove();
+    _impApriSalvataggio(res.cliente);
+  });
+}
+
+/* Apre il dialogo standard di salvataggio con il cliente gia' scelto (se
+   riconosciuto) o con il nome gia' scritto nella ricerca. */
+function _impApriSalvataggio(cliente){
+  const go = () => {
+    const c = _impFindClient(cliente);
+    openSaveQuoteDialog(c ? { preselectClientId: c.id } : {});
+    if(!c){
+      setTimeout(() => {
+        const inp = document.getElementById('sqClientSearch');
+        if(inp){ inp.value = cliente; inp.dispatchEvent(new Event('input')); inp.focus(); }
+      }, 80);
+    }
+  };
+  if(window._CLIENTS_STATE && !window._CLIENTS_STATE.loaded && typeof loadClientsFromIdb === 'function'){
+    Promise.resolve(loadClientsFromIdb()).then(go, go);
+  } else go();
+}
+
 function openQuoteCart(){
   const ex = document.getElementById('quoteCartModal');
   if(ex) ex.remove();
@@ -62819,6 +63097,8 @@ function openQuoteCart(){
         '<button class="btn small" id="quoteCartRefreshBtn" type="button" title="Aggiorna prezzi, immagini e descrizioni dal catalogo attuale (non modifica quantita e sconti)" style="font-size:13px;background:#06b6d4;color:#fff;border-color:#06b6d4">🔄 Aggiorna preventivo</button>' +
         // V2.10.24: pulsante "Inserisci Testo Libero" - apre dialog di scelta posizione + editor WYSIWYG
         '<button class="btn small" id="quoteCartFreeTextBtn" type="button" title="Inserisci testo libero personalizzato (presentazione iniziale o note finali)" style="font-size:13px;background:#0178d4;color:#fff;border-color:#0178d4">✏️ Inserisci Testo Libero</button>' +
+        /* SV2.10.609: importa una distinta (codici e quantita') come bozza */
+        '<button class="btn small" id="quoteCartImportBtn" type="button" title="Importa una distinta (Codice e Q.ta) e crea la bozza del preventivo al prezzo di listino" style="font-size:13px;background:#0f766e;color:#fff;border-color:#0f766e">📋 Importa distinta</button>' +
         '<button class="btn small primary" id="quoteCartAddServiceBtn" type="button" title="Aggiungi una nuova riga al preventivo (prodotti personali o servizi)" style="font-size:13px">➕ Aggiungi Riga</button>' +
         // V2.10.263: pulsante "Elimina righe" - cancella le righe spuntate con le
         // checkbox del carrello (stesso meccanismo di selezione di "Aggiorna preventivo").
@@ -62945,6 +63225,7 @@ function openQuoteCart(){
   document.getElementById('quoteCartSaveBtn').addEventListener('click', () => openSaveQuoteDialog());
   // V2.10.5: handler pulsante "Aggiorna preventivo"
   document.getElementById('quoteCartRefreshBtn').addEventListener('click', () => openRefreshQuoteDialog());
+  document.getElementById('quoteCartImportBtn').addEventListener('click', () => openImportDistintaDialog());   /* SV2.10.609 */
   // V2.10.24: handler pulsante "Inserisci Testo Libero"
   document.getElementById('quoteCartFreeTextBtn').addEventListener('click', () => openFreeTextDialog());
   // V2.9.12: handler pulsante "Aggiungi Servizi"
